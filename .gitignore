@@ -1,0 +1,7 @@
+# 构建产物
+LangRenCun.exe
+*.exe
+*.exe~
+
+# 日志
+*.log

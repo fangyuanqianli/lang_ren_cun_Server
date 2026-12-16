@@ -1,0 +1,265 @@
+syntax = "proto3";
+
+package ghostinschool.msg;
+
+message Player {
+  int32 rid      = 1;
+  string name    = 2;
+  int32 initPosX = 3;
+  int32 initPosY = 4;
+}
+
+message ReqHeartMessage {
+  int64 time = 1;
+}
+
+message ResHeartMessage {
+  int64 time = 1;
+}
+
+message ReqLoginMessage {
+  string name = 1;
+}
+
+message ResLoginMessage {
+  Player player = 1;
+}
+
+message ResJoinGameMessage {
+  Player player        = 1;
+  repeated Player players = 2;
+  int32 mapId          = 3;   // 进入的地图编号（map01 = 1）
+  repeated BuildingBean buildings = 4;   // 开局时地图上已有的建筑（地图信息同步）
+  int32 silver         = 5;   // 本人开局银币（HUD 进图即可显示，不必依赖 1028 时序）
+}
+
+// 一座建筑：anchor 格坐标 + 类型（0=墙 1=炮塔 2=矿脉）+ 等级 + 建造者
+// 命名带 Bean 后缀：godobuf 生成内部类名，避免与客户端 Building（class_name）冲突
+message BuildingBean {
+  int32 type     = 1;
+  int32 posX     = 2;   // 锚点格 x
+  int32 posY     = 3;   // 锚点格 y
+  int32 level    = 4;   // 等级（1 起，数值见 config/buildings.xlsx）
+  int32 ownerRid = 5;   // 建造者 rid（0 = 地图预置建筑）；客户端据此置灰「拆除」按钮
+}
+
+message ResOtherPlayerEnterMapMessage {
+  repeated Player players = 1;
+}
+
+message ReqPlayerMoveStateMessage {
+  int32 playerId = 1;
+  int32 newState = 2;
+  int32 whenPosX = 3;
+  int32 whenPosY = 4;
+}
+
+message ResPlayerMoveStateMessage {
+  int32 playerId = 1;
+  int32 newState = 2;
+  int32 whenPosX = 3;
+  int32 whenPosY = 4;
+}
+
+// ---------- 房间（大厅） ----------
+
+// 房间内的一个座位玩家
+message RoomPlayer {
+  int32 rid   = 1;   // 玩家唯一ID（登录时下发）
+  string name = 2;
+  int32 seat  = 3;   // 座位号，0 ~ maxPlayers-1
+  bool ready  = 4;   // 是否已点击准备
+}
+
+// 房间快照：客户端据此渲染人数/空位与座位列表
+// state: 0=等待准备 1=倒计时中 2=游戏中
+message RoomInfo {
+  int32 roomId     = 1;
+  int32 maxPlayers = 2;   // 固定 8
+  repeated RoomPlayer players = 3;
+  int32 state      = 4;
+}
+
+// 创建房间（房主）
+message ReqCreateRoomMessage {
+  int32 playerId = 1;
+}
+
+message ResCreateRoomMessage {
+  int32 code = 1;     // 0 成功，非 0 失败（错误码见文档）
+  string msg = 2;     // 失败原因，成功为空串
+  RoomInfo room = 3;  // 成功时返回房间快照（含房主自己）
+}
+
+// 通过房间号加入
+message ReqJoinRoomMessage {
+  int32 playerId = 1;
+  int32 roomId   = 2;
+}
+
+message ResJoinRoomMessage {
+  int32 code = 1;
+  string msg = 2;
+  RoomInfo room = 3;  // 成功时返回加入后的完整房间快照
+}
+
+// 房间成员变化广播（有人进/出）：服务器主动推给房间内所有人
+message ResRoomUpdateMessage {
+  RoomInfo room = 1;
+}
+
+// 主动离开房间（返回主界面）
+message ReqLeaveRoomMessage {
+  int32 playerId = 1;
+}
+
+message ResLeaveRoomMessage {
+  int32 code = 1;
+  string msg = 2;
+}
+
+// ---------- 准备 / 开始游戏 ----------
+
+// 点击准备（全员就绪后由服务器启动倒计时）
+message ReqReadyMessage {
+  int32 playerId = 1;
+}
+
+message ResReadyMessage {
+  int32 code = 1;
+  string msg = 2;
+  RoomInfo room = 3;
+}
+
+// 全员就绪，服务器广播倒计时（客户端本地递减显示）
+message ResGameStartCountdownMessage {
+  int32 seconds = 1;
+  RoomInfo room = 2;
+}
+
+// ---------- 游戏内建造同步 ----------
+
+// 客户端本地放置成功后上报（服务器校验并广播给房间内其他玩家）
+message ReqPlaceBuildingMessage {
+  int32 type  = 1;
+  int32 posX  = 2;
+  int32 posY  = 3;
+}
+
+// 有人放了一座建筑（不含放置者本人）
+message ResBuildingPlacedMessage {
+  BuildingBean building = 1;
+}
+
+// ---------- 昼夜 / 狼人 ----------
+
+// 昼夜切换广播（phase: 0=白天 1=黑夜；werewolfRid 仅第一次入夜随机选狼时 >0，
+// 之后为 0。客户端据此做狼人化表现：变红 / 禁建造 / 左键改攻击）
+message ResPhaseChangeMessage {
+  int32 phase       = 1;
+  int32 werewolfRid = 2;
+}
+
+// 狼人左键攻击（客户端就近选目标上报，服务器校验狼人身份与距离后广播结算）
+message ReqAttackMessage {
+  int32 targetRid = 1;
+}
+
+// 攻击结算广播（发房间内所有人：受害者客户端扣血、攻击者客户端播特效）
+message ResPlayerAttackedMessage {
+  int32 attackerRid = 1;
+  int32 targetRid   = 2;
+  int32 damage      = 3;
+  int32 hp          = 4;   // 受害者剩余血量（服务器权威）
+}
+
+// 狼人爪击建筑（用建筑锚点格定位；服务器校验狼人身份、距离与建筑存在性）
+message ReqAttackBuildingMessage {
+  int32 posX = 1;   // 锚点格 x
+  int32 posY = 2;   // 锚点格 y
+}
+
+// 建筑受击结算广播（hp 为服务器剩余血量；destroyed=true 时客户端摧毁）
+message ResBuildingDamagedMessage {
+  int32 posX      = 1;   // 锚点格 x
+  int32 posY      = 2;   // 锚点格 y
+  int32 hp        = 3;
+  bool  destroyed = 4;
+}
+
+// ---------- 对局结算 ----------
+
+// 自己阵亡上报（血条归零时客户端发；狼人被炮塔打死后靠这条让服务器结算）
+message ReqPlayerDiedMessage {
+  int32 playerId = 1;
+}
+
+// 对局结束广播：winCamp 0=村民获胜 1=狼人获胜；reason 为展示文案
+// 收到后服务器已把房间重置回等待准备，客户端展示结果后返回房间
+message ResGameOverMessage {
+  int32  winCamp     = 1;
+  int32  werewolfRid = 2;
+  string reason      = 3;
+}
+
+// ---------- 经济（银币） ----------
+
+// 银币余额同步：开局发放、建造扣费、矿脉每秒产出都会下发
+// delta 为本次变化量（建造为负、矿脉产出为正、开局发放为 0），客户端可用于飘字
+message ResSilverUpdateMessage {
+  int32 playerId = 1;
+  int32 silver   = 2;
+  int32 delta    = 3;
+}
+
+// 建造被拒绝（服务器权威校验失败）：客户端按 posX/posY 锚点移除本地乐观建造的建筑
+// code: 8=狼人不能建造 10=银币不足 5=参数错误
+message ResBuildRejectedMessage {
+  int32  code = 1;
+  int32  posX = 2;
+  int32  posY = 3;
+  string msg  = 4;
+}
+
+// ---------- 建筑升级 ----------
+
+// 升级建筑（选中面板「升级」按钮）：posX/posY 为建筑锚点格
+message ReqUpgradeBuildingMessage {
+  int32 posX = 1;
+  int32 posY = 2;
+}
+
+// 升级结果：code=0 表示成功（广播全房间）；否则只回发起者
+// code: 8=狼人不能升级 10=银币不足 11=已满级 12=建筑不存在
+// 客户端按 posX/posY 定位本地建筑，用 level/hp/maxHp 应用新等级（缩放/染色/血条）
+message ResBuildingUpgradedMessage {
+  int32  code  = 1;
+  int32  posX  = 2;
+  int32  posY  = 3;
+  int32  type  = 4;
+  int32  level = 5;
+  int32  hp    = 6;
+  int32  maxHp = 7;
+  int32  cost  = 8;   // 本次升级花费（成功时）
+  string msg   = 9;   // 失败文案
+}
+
+// ---------- 建筑拆除（服务器权威） ----------
+
+// 拆除建筑：posX/posY 为建筑锚点格。只有建造者本人能拆（建造者已离开本局时其他人可清理）
+message ReqDemolishBuildingMessage {
+  int32 posX = 1;
+  int32 posY = 2;
+}
+
+// 拆除结果：code=0 表示成功（广播全房间），客户端按锚点移除本地建筑并释放占格
+// code: 8=狼人不能拆除 12=建筑不存在 13=只能拆自己建造的建筑
+// 拆除是纯销毁，不退还银币（建造/升级的花费是沉没成本），因此没有金额字段
+message ResBuildingDemolishedMessage {
+  int32  code  = 1;
+  int32  posX  = 2;
+  int32  posY  = 3;
+  int32  type  = 4;
+  int32  level = 5;
+  string msg   = 6;   // 失败文案
+}
